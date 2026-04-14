@@ -1,0 +1,225 @@
+substitutions:
+  device_name: "home-energy-monitor"
+  friendly_name: "Home Energy Monitor"
+  assumed_voltage: "240.0"  # Adjust this to match local mains voltage
+
+esphome:
+  name: ${device_name}
+  friendly_name: ${friendly_name}
+
+esp32:
+  board: esp32-c3-devkitm-1
+  framework:
+    type: esp-idf
+
+logger:
+
+# Local Web Server for direct access via IP
+web_server:
+  port: 80
+
+api:
+  encryption:
+    key: !secret home_energy_monitor_api_encryption_key
+
+ota:
+  - platform: esphome
+    password: !secret home_energy_monitor_ota_password
+
+wifi:
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password
+  fast_connect: false
+  manual_ip:
+    static_ip: 10.42.0.51
+    gateway: 10.42.0.1
+    subnet: 255.255.255.0
+    dns1: 10.42.0.1
+    dns2: 8.8.8.8
+  ap:
+    ssid: "${friendly_name} Fallback"
+    password: !secret home_energy_monitor_fallback_hotspot_password
+
+captive_portal:
+
+improv_serial:
+
+time:
+  - platform: sntp
+    id: sntp_time
+    timezone: "Asia/Kolkata"
+
+# I2C BUS & DISPLAY
+i2c:
+  sda: GPIO5
+  scl: GPIO6
+  scan: true
+
+font:
+  - file: "gfonts://Roboto"
+    id: font_medium
+    size: 20
+  - file: "gfonts://Roboto"
+    id: font_small
+    size: 12
+
+display:
+  - platform: ssd1306_i2c
+    model: "SSD1306 128x64"
+    address: 0x3C
+    update_interval: 2s
+    lambda: |-
+      // Print Power Readings
+      it.printf(0, 0, id(font_medium), "GF: %.0f W", id(power_gf).state);
+      it.printf(0, 26, id(font_medium), "1F: %.0f W", id(power_1f).state);
+      
+      // Print Network Status & IP Address
+      if (network::is_connected()) {
+        it.printf(0, 52, id(font_small), "IP: %s", network::get_use_address());
+      } else {
+        it.print(0, 52, id(font_small), "WiFi: Offline...");
+      }
+
+ 
+# SENSORS: GROUND FLOOR ENERGY
+sensor:
+  - platform: adc
+    pin: GPIO2
+    id: raw_voltage_gf
+    attenuation: 11db
+
+  - platform: ct_clamp
+    sensor: raw_voltage_gf
+    name: "Current Ground Floor"
+    id: current_gf
+    update_interval: 5s
+    sample_duration: 500ms
+    filters:
+      - calibrate_linear:
+          - 0.0 -> 0.0
+          - 0.008 -> 0.0
+          - 0.085 -> 1.3
+      - exponential_moving_average:
+          alpha: 0.4
+          send_every: 1
+
+  - platform: template
+    name: "Power Ground Floor"
+    id: power_gf
+    unit_of_measurement: "W"
+    accuracy_decimals: 1
+    device_class: power
+    state_class: measurement
+    update_interval: 5s
+    lambda: |-
+      return id(current_gf).state * ${assumed_voltage};
+
+  - platform: integration
+    name: "Total Energy Ground Floor"
+    id: energy_gf
+    sensor: power_gf
+    time_unit: h
+    unit_of_measurement: "kWh"
+    device_class: energy
+    state_class: total_increasing
+    accuracy_decimals: 3
+    restore: true
+    filters:
+      - multiply: 0.001
+      - throttle: 60s  
+
+  - platform: total_daily_energy
+    name: "Daily Energy Ground Floor"
+    id: daily_energy_gf
+    power_id: power_gf
+    unit_of_measurement: "kWh"
+    device_class: energy
+    state_class: total_increasing
+    icon: mdi:flash
+    filters:
+      - multiply: 0.001
+      - throttle: 60s 
+
+ 
+# SENSORS: FIRST FLOOR ENERGY
+  - platform: adc
+    pin: GPIO0
+    id: raw_voltage_1f
+    attenuation: 11db
+
+  - platform: ct_clamp
+    sensor: raw_voltage_1f
+    name: "Current 1st Floor"
+    id: current_1f
+    update_interval: 5s
+    sample_duration: 500ms
+    filters:
+      - calibrate_linear:
+          - 0.0 -> 0.0
+          - 0.008 -> 0.0
+          - 0.085 -> 1.3
+      - exponential_moving_average:
+          alpha: 0.4
+          send_every: 1
+
+  - platform: template
+    name: "Power 1st Floor"
+    id: power_1f
+    unit_of_measurement: "W"
+    accuracy_decimals: 1
+    device_class: power
+    state_class: measurement
+    update_interval: 5s
+    lambda: |-
+      return id(current_1f).state * ${assumed_voltage};
+
+  - platform: integration
+    name: "Total Energy 1st Floor"
+    id: energy_1f
+    sensor: power_1f
+    time_unit: h
+    unit_of_measurement: "kWh"
+    device_class: energy
+    state_class: total_increasing
+    accuracy_decimals: 3
+    restore: true
+    filters:
+      - multiply: 0.001
+      - throttle: 60s
+
+  - platform: total_daily_energy
+    name: "Daily Energy 1st Floor"
+    id: daily_energy_1f
+    power_id: power_1f
+    unit_of_measurement: "kWh"
+    device_class: energy
+    state_class: total_increasing
+    icon: mdi:flash
+    filters:
+      - multiply: 0.001
+      - throttle: 60s
+
+ 
+# QUALITY OF LIFE SENSORS (Diagnostics)
+  - platform: wifi_signal
+    name: "WiFi Signal Strength"
+    update_interval: 60s
+    entity_category: "diagnostic"
+
+  - platform: uptime
+    name: "Uptime"
+    update_interval: 60s
+    entity_category: "diagnostic"
+    unit_of_measurement: "s"  
+    device_class: "duration" 
+    state_class: "measurement"
+
+  - platform: internal_temperature
+    name: "Internal Temperature"
+    update_interval: 60s
+    entity_category: "diagnostic"
+
+button:
+  - platform: restart
+    name: "Restart Monitor"
+    entity_category: "config"
